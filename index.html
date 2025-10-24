@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NEWTON-TECH DEV — Secure Terminal</title>
+<style>
+  /* --- Base / Font --- */
+  :root{
+    --bg:#000;
+    --panel:#021;
+    --accent:#00ff33;
+    --muted:#2a3a2a;
+    --glass: rgba(0,0,0,0.6);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background: linear-gradient(180deg,#000 0%, #001a00 60%);
+    color:var(--accent);
+    font-family: "Courier New", Courier, monospace;
+    -webkit-font-smoothing:antialiased;
+    -moz-osx-font-smoothing:grayscale;
+    overflow-x:hidden;
+  }
+
+  /* CRT scanlines */
+  .scanlines::before{
+    content:"";
+    position:fixed;
+    inset:0;
+    background-image: linear-gradient(rgba(0,0,0,0.05) 50%, rgba(255,255,255,0.02) 51%);
+    background-size: 100% 4px;
+    pointer-events:none;
+    mix-blend-mode: overlay;
+    z-index: 9998;
+    opacity:0.35;
+  }
+
+  /* faint vignette */
+  .vignette::after{
+    content:"";
+    position:fixed;
+    inset:0;
+    pointer-events:none;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0) 30%, rgba(0,0,0,0.65) 100%);
+    z-index:9997;
+  }
+
+  /* Matrix canvas sits behind everything */
+  #matrix {
+    position:fixed; inset:0; width:100%; height:100%;
+    z-index: -2; opacity:0.18;
+  }
+
+  /* header */
+  header{
+    padding:18px 22px;
+    border-bottom:1px solid rgba(0,255,51,0.06);
+    backdrop-filter: blur(2px);
+    position:sticky; top:0; z-index:1200;
+    background: linear-gradient(180deg, rgba(0,0,0,0.45), rgba(0,0,0,0.35));
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  .brand{
+    display:flex;align-items:center;gap:14px;
+  }
+  .brand .logo{
+    width:44px;height:44px;border-radius:6px;
+    background:linear-gradient(135deg,#002200,#003300);
+    box-shadow:0 0 8px rgba(0,255,51,0.08), inset 0 0 8px rgba(0,0,0,0.4);
+    display:flex;align-items:center;justify-content:center;font-weight:bold;color:#001;
+  }
+  .brand h1{font-size:18px; color:var(--accent); letter-spacing:1px;}
+
+  nav a{color:var(--accent);text-decoration:none;margin-left:18px;font-size:14px;opacity:0.95}
+  nav a:hover{color:#b8ffb8;text-shadow:0 0 8px rgba(0,255,51,0.12)}
+
+  /* layout */
+  .wrap{max-width:1200px;margin:30px auto;padding:0 18px;z-index:1000;position:relative}
+  .columns{display:grid;grid-template-columns:1fr 360px;gap:22px;align-items:start}
+  @media (max-width:900px){.columns{grid-template-columns:1fr;}.right{order:2}}
+
+  /* main panel */
+  .panel{
+    background: linear-gradient(180deg, rgba(2,6,2,0.85), rgba(0,0,0,0.7));
+    border:1px solid rgba(0,255,51,0.06);
+    padding:18px;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,0.6);
+  }
+
+  h2{color:var(--accent);margin-bottom:10px;text-shadow:0 0 6px rgba(0,255,51,0.08)}
+
+  /* tool cards */
+  .tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+  .card{
+    background:linear-gradient(180deg, rgba(0,10,0,0.35), rgba(0,0,0,0.25));
+    border:1px solid rgba(0,255,51,0.06);
+    padding:14px;border-radius:6px;cursor:pointer;transition:transform .16s,box-shadow .16s;
+    color:#c7ffd0;
+  }
+  .card:hover{transform:translateY(-6px);box-shadow:0 10px 30px rgba(0,255,51,0.06);color:#eaffdf}
+
+  /* fake terminal */
+  .terminal{
+    font-family: monospace;
+    background: rgba(0,0,0,0.6); border:1px solid rgba(0,255,51,0.06);
+    padding:12px; border-radius:6px; color:#bfffc6; min-height:220px;
+    overflow:auto; white-space:pre-wrap; line-height:1.35; font-size:13px;
+  }
+
+  .prompt{color:var(--accent); margin-right:6px}
+  .out{color:#9ef0a4}
+
+  /* right column widgets */
+  .right .widget{margin-bottom:18px}
+  .widget .title{font-size:13px;color:#bfffc6;margin-bottom:8px}
+  .play-btn{display:inline-block;padding:8px 12px;border-radius:6px;border:1px solid rgba(0,255,51,0.12);
+    background:transparent;color:var(--accent);cursor:pointer}
+  .play-btn:hover{background:rgba(0,255,51,0.06)}
+
+  /* login overlay */
+  #login-screen{
+    position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg, rgba(0,0,0,0.85), rgba(0,0,0,0.95));
+    z-index:1400;
+  }
+  .login-box{width:360px;padding:22px;border-radius:8px;background:linear-gradient(180deg,#030503,#001200);
+    border:1px solid rgba(0,255,51,0.09);box-shadow:0 18px 60px rgba(0,0,0,0.8)}
+  .login-box h3{color:var(--accent);margin-bottom:12px}
+  .login-box input{width:100%;padding:10px;border-radius:6px;border:1px solid rgba(0,255,51,0.07);background:#001200;color:var(--accent)}
+  .login-box button{margin-top:12px;width:100%;padding:10px;border-radius:6px;border:none;background:var(--accent);color:#001;font-weight:bold;cursor:pointer}
+
+  /* footer */
+  footer{margin-top:40px;text-align:center;color:#6fd69a;opacity:0.85;padding:20px 0;font-size:13px}
+
+  /* small helper */
+  .muted{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body class="scanlines vignette">
+
+<!-- Matrix canvas -->
+<canvas id="matrix"></canvas>
+
+<!-- Background music (your provided URL) -->
+<audio id="bg-music" src="https://h.uguu.se/QMkNfDjB.mp3" loop></audio>
+
+<!-- Login overlay (must unlock to play) -->
+<div id="login-screen" aria-hidden="false">
+  <div class="login-box">
+    <h3>NEWTON-TECH DEV — Secure Access</h3>
+    <p class="muted">Enter access pass to continue. (Demo site — tools are simulations)</p>
+    <input id="password-input" type="password" placeholder="Access password (try: newtontech)" />
+    <button onclick="unlock()">Unlock</button>
+    <p style="margin-top:10px;font-size:12px;color:#87ffb2">Contact: +254740911010 • @newvizdG</p>
+  </div>
+</div>
+
+<header>
+  <div class="brand">
+    <div class="logo">NT</div>
+    <h1>NEWTON-TECH DEV</h1>
+  </div>
+  <nav>
+    <a href="#tools">Tools</a>
+    <a href="#terminal">Terminal</a>
+    <a href="#widgets">Widgets</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="columns">
+    <!-- left: main -->
+    <main class="panel">
+      <section id="tools">
+        <h2>Tools — Simulations</h2>
+        <div class="tools">
+          <div class="card" onclick="runTool('IP Tracker')">IP Tracker</div>
+          <div class="card" onclick="runTool('Port Scanner')">Port Scanner</div>
+          <div class="card" onclick="runTool('Password Audit')">Password Audit</div>
+          <div class="card" onclick="runTool('Session Logger')">Session Logger</div>
+        </div>
+      </section>
+
+      <section id="terminal" style="margin-top:18px">
+        <h2>Terminal</h2>
+        <div id="terminal-log" class="terminal">
+<span class="prompt">root@newton-tech:~$</span> <span class="out">Welcome to NEWTON-TECH DEV — simulated environment.</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- right: widgets -->
+    <aside class="right">
+      <div class="panel widget">
+        <div class="title">Now Playing</div>
+        <div id="now-playing" class="muted">— locked —</div>
+        <div style="margin-top:10px">
+          <button class="play-btn" onclick="toggleMusic()" id="play-toggle">Play / Pause</button>
+        </div>
+      </div>
+
+      <div class="panel widget">
+        <div class="title">Quick Actions</div>
+        <button class="play-btn" onclick="copyDemo()">Copy Demo Invite</button>
+        <p class="muted" style="margin-top:8px">Use these buttons for safe demo actions.</p>
+      </div>
+    </aside>
+  </div>
+
+  <footer>© 2025 NEWTON-TECH DEV — demo • simulated tools only</footer>
+</div>
+
+<script>
+/* ---------- Unlock + Autoplay ---------- */
+function unlock(){
+  const pw = document.getElementById('password-input').value;
+  if(pw === 'newtontech'){
+    document.getElementById('login-screen').style.display = 'none';
+    const audio = document.getElementById('bg-music');
+    audio.volume = 0.45;
+    audio.play().then(()=> {
+      document.getElementById('now-playing').textContent = 'Background track: autoplaying';
+      document.getElementById('play-toggle').textContent = 'Pause';
+    }).catch((err)=>{
+      // autoplay blocked until user interacts: show message & user can press Play
+      console.log('Autoplay blocked:', err);
+      document.getElementById('now-playing').textContent = 'Autoplay blocked — press Play';
+      document.getElementById('play-toggle').textContent = 'Play';
+    });
+  } else {
+    alert('Access Denied — incorrect password.');
+  }
+}
+
+/* toggle music control */
+function toggleMusic(){
+  const audio = document.getElementById('bg-music');
+  const btn = document.getElementById('play-toggle');
+  if(audio.paused){
+    audio.play().then(()=> { btn.textContent = 'Pause'; document.getElementById('now-playing').textContent = 'Background track: playing'; })
+    .catch(()=> { alert('Playback blocked. Try interacting with the page first.'); });
+  } else {
+    audio.pause(); btn.textContent = 'Play'; document.getElementById('now-playing').textContent = 'Background track: paused';
+  }
+}
+
+/* safe demo actions */
+function copyDemo(){
+  navigator.clipboard && navigator.clipboard.writeText('join-newton-demo').then(()=> alert('Demo invite copied to clipboard'));
+}
+
+/* run a simulated tool */
+function runTool(name){
+  const term = document.getElementById('terminal-log');
+  const time = new Date().toLocaleTimeString();
+  const p1 = document.createElement('div');
+  p1.innerHTML = '<span class="prompt">root@newton-tech:~$</span> <span class="out">['+time+'] initiating '+name+' ...</span>';
+  term.appendChild(p1);
+  term.scrollTop = term.scrollHeight;
+
+  setTimeout(()=>{
+    const p2 = document.createElement('div');
+    p2.innerHTML = '<span class="prompt">root@newton-tech:~$</span> <span class="out">['+time+'] '+name+' complete — simulation only.</span>';
+    term.appendChild(p2);
+    term.scrollTop = term.scrollHeight;
+  }, 1200);
+}
+
+/* ---------- Matrix animation ---------- */
+const canvas = document.getElementById('matrix');
+const ctx = canvas.getContext('2d');
+let cw = canvas.width = window.innerWidth;
+let ch = canvas.height = window.innerHeight;
+const fontSize = 16;
+let columns = Math.floor(cw / fontSize);
+let drops = new Array(columns).fill(1);
+const chars = '01';
+
+function draw(){
+  ctx.fillStyle = 'rgba(0,0,0,0.06)';
+  ctx.fillRect(0,0,cw,ch);
+  ctx.fillStyle = '#00ff33';
+  ctx.font = fontSize + 'px monospace';
+  for(let i=0;i<drops.length;i++){
+    const text = chars.charAt(Math.floor(Math.random()*chars.length));
+    ctx.fillText(text, i*fontSize, drops[i]*fontSize);
+    if(drops[i]*fontSize > ch && Math.random() > 0.975) drops[i] = 0;
+    drops[i]++;
+  }
+}
+
+let ticker = setInterval(draw, 40);
+
+window.addEventListener('resize', ()=>{
+  cw = canvas.width = window.innerWidth;
+  ch = canvas.height = window.innerHeight;
+  columns = Math.floor(cw / fontSize);
+  drops = new Array(columns).fill(1);
+});
+</script>
+</body>
+</html>
